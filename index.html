@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Link Tidy | Clean links, build campaigns</title>
+<style>
+:root{font-family:system-ui,sans-serif;color-scheme:light dark;--accent:#207f68;--line:#a0a8a655;--muted:#6f817c;--panel:#edf7f3}
+@media(prefers-color-scheme:dark){:root{--panel:#182a26;--accent:#80d7ba;--muted:#a1b5ae}}
+*{box-sizing:border-box}body{max-width:680px;margin:0 auto;padding:24px 20px 48px;line-height:1.55}header{margin:28px 0}small,.hint{color:var(--muted)}h1{font-size:clamp(2.2rem,6vw,3.6rem);line-height:1.05;margin:8px 0;letter-spacing:-.06em}h2{font-size:1.15rem;margin:0 0 14px}p{margin:8px 0}section{border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0}label{display:block;font-weight:600;margin-top:12px}input,textarea,button{font:inherit;color:inherit}input,textarea{width:100%;background:transparent;border:1px solid var(--line);border-radius:9px;padding:11px;margin-top:4px}textarea{min-height:84px;resize:vertical;overflow-wrap:anywhere}button{border:1px solid var(--line);border-radius:9px;padding:10px 16px;cursor:pointer;font-weight:600;background:transparent}button.primary{background:var(--accent);color:#fff;border:0}@media(prefers-color-scheme:dark){button.primary{color:#12221e}}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0 12px}.panel{background:var(--panel)}#status{min-height:1.5em;font-size:.9rem;overflow-wrap:anywhere}footer{font-size:.85rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<header><small>PRIVATE BY DESIGN · OFFLINE UTILITY</small><h1>Link Tidy</h1><p>Remove familiar tracking parameters or create a campaign link. Your URL never leaves this page.</p></header>
+<main>
+<section><h2>1. Paste a link</h2><label for="url">Website URL</label><textarea id="url" placeholder="https://example.com/article?utm_source=newsletter&amp;id=42"></textarea><p class="hint">Only HTTP and HTTPS URLs. Signed links and links containing embedded credentials are rejected.</p><div class="row"><button id="clean" class="primary">Clean tracking parameters</button><button id="example">Try an example</button></div></section>
+<section><h2>2. Add campaign tags (optional)</h2><div class="grid"><div><label for="source">Source *</label><input id="source" placeholder="newsletter"></div><div><label for="medium">Medium *</label><input id="medium" placeholder="email"></div><div><label for="campaign">Campaign *</label><input id="campaign" placeholder="winter-launch"></div><div><label for="content">Content</label><input id="content" placeholder="header-link"></div><div><label for="term">Term</label><input id="term" placeholder="optional"></div></div><div class="row"><button id="build" class="primary">Build campaign link</button></div><p class="hint">Existing UTM and common click-tracking tags are replaced; other query fields and fragments are preserved.</p></section>
+<section class="panel"><h2>3. Your result</h2><label for="out">Result URL</label><textarea id="out" readonly placeholder="Your result appears here"></textarea><p id="status" role="status" aria-live="polite"></p><div class="row"><button id="copy">Copy result</button><button id="reset">Clear</button></div></section>
+</main><footer>Does not visit or validate the destination site. Avoid editing links containing credentials, signatures or access tokens. No analytics, external libraries, or network requests.</footer>
+<script>
+"use strict";
+const TRACKING = new Set(["fbclid","gclid","dclid","msclkid","ttclid","igshid","mc_cid","mc_eid","_ga","_gl","yclid"]);
+const CAMPAIGN = ["source","medium","campaign","content","term"];
+function parseLink(input) {
+  const raw = String(input).trim();
+  if (!/^https?:\/\//i.test(raw) || /[\u0000-\u0020\u007f\\]/.test(raw)) throw Error("Enter a complete HTTP or HTTPS URL without spaces.");
+  let parsed; try { parsed = new URL(raw); } catch { throw Error("That URL is not valid."); }
+  if (!["http:","https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw Error("URLs containing credentials are not supported.");
+  const hashAt = raw.indexOf("#"), fragment = hashAt < 0 ? "" : raw.slice(hashAt), base = hashAt < 0 ? raw : raw.slice(0,hashAt);
+  const q = base.indexOf("?"), head = q < 0 ? base : base.slice(0,q);
+  const parts = q < 0 ? [] : base.slice(q+1).split("&");
+  const named = parts.map(part => { const rawKey = part.split("=",1)[0]; let key; try { key = decodeURIComponent(rawKey.replace(/\+/g," ")).toLowerCase(); } catch { throw Error("Invalid encoding in query parameter name."); } return {part,key}; });
+  if (named.some(({key})=> /^(?:x-amz-|x-goog-)/.test(key) || /^(?:sig|signature|token|access_token|auth|authorization|key|api_key|apikey|password|credential|expires|x-ms-signature|sas)$/.test(key))) throw Error("This may be a signed or access-controlled link. Leave it unchanged.");
+  return {head,fragment,named};
+}
+function transformLink(input, tags = null) {
+  const {head,fragment,named} = parseLink(input);
+  const kept = named.filter(({key}) => !key.startsWith("utm_") && !TRACKING.has(key));
+  const removed = named.length - kept.length;
+  const fields = kept.map(({part})=>part);
+  if (tags !== null) {
+    const vals = Object.fromEntries(CAMPAIGN.map(key=>[key,String(tags[key] ?? "").trim()]));
+    if (!vals.source || !vals.medium || !vals.campaign) throw Error("Source, medium and campaign are required.");
+    for (const key of CAMPAIGN) if(vals[key]) fields.push("utm_"+key+"="+encodeURIComponent(vals[key]));
+  }
+  return {url:head+(fields.length ? "?"+fields.join("&") : "")+fragment, removed};
+}
+if(typeof document !== "undefined"){
+  const $=id=>document.getElementById(id);
+  function run(build){try{const tags=build?Object.fromEntries(CAMPAIGN.map(k=>[k,$(k).value])):null;const result=transformLink($("url").value,tags);$("out").value=result.url;$("status").textContent=(build?"Campaign link built. ":"")+result.removed+" tracking parameter(s) removed.";}catch(err){$("out").value="";$("status").textContent=err.message;}}
+  $("clean").addEventListener("click",()=>run(false));
+  $("build").addEventListener("click",()=>run(true));
+  $("example").addEventListener("click",()=>{$("url").value="https://example.com/articles?id=42&utm_source=social&fbclid=example#details";$("source").value="newsletter";$("medium").value="email";$("campaign").value="winter-launch";run(false);});
+  $("copy").addEventListener("click",async()=>{if(!$("out").value){$("status").textContent="Create a result first.";return;}try{await navigator.clipboard.writeText($("out").value);$("status").textContent="Copied.";}catch{$("out").focus();$("out").select();$("status").textContent="Selected result. Press Ctrl+C or Cmd+C to copy.";}});
+  $("reset").addEventListener("click",()=>{for(const id of ["url","out",...CAMPAIGN])$(id).value="";$("status").textContent="";$("url").focus();});
+}
+</script>
+</body>
+</html>
